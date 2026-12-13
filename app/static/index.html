@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day Trader</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2310b981'/%3E%3Cpath d='M6 22l6-7 5 4 9-11' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+</head>
+<body>
+<aside class="side">
+  <div class="brand"><span class="logo"></span>Day Trader</div>
+  <nav id="nav">
+    <a data-view="scanner" class="active"><span>①</span>Scanner</a>
+    <a data-view="planner"><span>②</span>Trade planner</a>
+    <a data-view="news"><span>◎</span>News</a>
+    <a data-view="research"><span>◇</span>Research</a>
+    <a data-view="alerts"><span>◔</span>Alerts</a>
+    <a data-view="settings"><span>⚙</span>Settings</a>
+  </nav>
+  <div class="side-foot">
+    <label class="switch"><input type="checkbox" id="demo"><span></span>Demo mode</label>
+    <p class="muted small" id="demo-note"></p>
+  </div>
+</aside>
+
+<main>
+  <header class="top">
+    <div id="clock" class="clock">…</div>
+    <div class="spacer"></div>
+    <span id="paper" class="pill">PAPER</span>
+    <span class="pill ghost" title="This app never places orders">No orders placed by this app</span>
+  </header>
+  <div id="banner" class="banner hidden"></div>
+
+  <!-- Scanner -->
+  <section id="view-scanner" class="view">
+    <h1>Scanner</h1>
+    <p class="lead">Find charts that match a setup. A scan is a list of charts that match a rule, not a list of stocks to buy.</p>
+    <div class="card">
+      <div class="row">
+        <div class="seg" id="scan-mode">
+          <button data-v="orb" class="on">Opening-range breakouts</button>
+          <button data-v="daily">Pre-market setups</button>
+        </div>
+      </div>
+      <div class="row">
+        <label>Tickers <input id="scan-symbols" placeholder="blank = whole market (~5,900)"></label>
+        <label>First N only <input id="scan-limit" type="number" min="1" placeholder="all"></label>
+        <label class="orb-only">As of (NY) <input id="scan-at" placeholder="now, or 10:15"></label>
+        <button class="primary" id="scan-run">Run scan</button>
+      </div>
+      <p class="muted small">A whole-market scan reads thousands of charts politely, so it can take several minutes. Put a few tickers in to go fast.</p>
+    </div>
+    <div id="scan-out"></div>
+  </section>
+
+  <!-- Planner -->
+  <section id="view-planner" class="view hidden">
+    <h1>Trade planner</h1>
+    <p class="lead">One trade, start to finish: entry, stop and target, the Time Machine's odds, size, the risk check, and the order ticket. Each step reads what the last one wrote.</p>
+    <div class="card row">
+      <label>Ticker <input id="p-symbol" class="sym" placeholder="TSLA"></label>
+      <button class="primary" id="p-all">Run every step</button>
+      <span class="muted small" id="p-all-note"></span>
+    </div>
+
+    <div class="step" id="step-entry">
+      <div class="step-h"><b>1</b><h2>Entry timer</h2><span class="tag" data-for="entry"></span></div>
+      <div class="row">
+        <label>Setup <select id="p-setup"><option value="orb">Opening-range breakout</option><option value="level">Close above a price</option></select></label>
+        <label class="level-only hidden">Price <input id="p-level" type="number" step="0.01"></label>
+        <label>Opening range <select id="p-orm"><option value="15">15 min</option><option value="5">5 min</option><option value="30">30 min</option></select></label>
+        <button id="p-entry">Check entry</button>
+      </div>
+      <div class="out" id="o-entry"></div>
+    </div>
+
+    <div class="step" id="step-exit">
+      <div class="step-h"><b>2</b><h2>Exit planner</h2><span class="tag" data-for="exit"></span></div>
+      <div class="row">
+        <label>Stop <select id="p-stop">
+          <option value="or-mid">Range midpoint</option><option value="or-low">Range low</option>
+          <option value="atr">ATR multiple</option><option value="pct">Percent below</option><option value="price">Fixed price</option>
+        </select></label>
+        <label class="stop-x hidden"><span id="stop-x-label">Value</span> <input id="p-stop-x" type="number" step="0.01"></label>
+        <label>Target <select id="p-target">
+          <option value="1R">1R</option><option value="1.5R">1.5R</option><option value="2R" selected>2R</option><option value="3R">3R</option><option value="price">Fixed price</option>
+        </select></label>
+        <label class="target-x hidden">Price <input id="p-target-x" type="number" step="0.01"></label>
+        <label>Plan-ahead entry <input id="p-entry-px" type="number" step="0.01" placeholder="optional"></label>
+        <button id="p-exit">Set stop &amp; target</button>
+      </div>
+      <div class="out" id="o-exit"></div>
+    </div>
+
+    <div class="step" id="step-tm">
+      <div class="step-h"><b>3</b><h2>Time Machine</h2><span class="tag" data-for="tm"></span></div>
+      <div class="row">
+        <label>Replays <select id="p-replays"><option>1000</option><option selected>10000</option><option>25000</option></select></label>
+        <label>Seed <input id="p-seed" type="number" value="19" style="width:5em"></label>
+        <button id="p-tm">Replay the session</button>
+      </div>
+      <div class="out" id="o-tm"></div>
+    </div>
+
+    <div class="step" id="step-size">
+      <div class="step-h"><b>4</b><h2>Budget &amp; size</h2><span class="tag" data-for="size"></span></div>
+      <div class="row">
+        <label>Budget override <input id="p-budget" type="number" placeholder="from settings"></label>
+        <label class="check"><input type="checkbox" id="p-limit"> Limit order at the plan's entry</label>
+        <button id="p-size">Size it</button>
+      </div>
+      <div class="out" id="o-size"></div>
+    </div>
+
+    <div class="step" id="step-risk">
+      <div class="step-h"><b>5</b><h2>Risk check</h2><span class="tag" data-for="risk"></span></div>
+      <div class="row"><button id="p-risk">Check against my limits</button></div>
+      <div class="out" id="o-risk"></div>
+    </div>
+
+    <div class="step" id="step-ticket">
+      <div class="step-h"><b>6</b><h2>Order ticket</h2><span class="tag" data-for="ticket"></span></div>
+      <div class="row"><button id="p-ticket">Show the ticket</button></div>
+      <div class="out" id="o-ticket"></div>
+    </div>
+  </section>
+
+  <!-- News -->
+  <section id="view-news" class="view hidden">
+    <h1>News</h1>
+    <p class="lead">Headlines, SEC 8-K filings and today's move for the stocks you watch.</p>
+    <div class="card row">
+      <label>Tickers <input id="n-tickers" placeholder="blank = watchlist + plan + portfolio"></label>
+      <label>Last <select id="n-hours"><option value="6">6 hours</option><option value="12">12 hours</option><option value="24" selected>24 hours</option><option value="48">48 hours</option><option value="168">7 days</option></select></label>
+      <button class="primary" id="n-run">Get news</button>
+    </div>
+    <div id="n-out"></div>
+  </section>
+
+  <!-- Research -->
+  <section id="view-research" class="view hidden">
+    <h1>Research</h1>
+    <div class="grid2">
+      <div>
+        <h2>Earnings analyst</h2>
+        <p class="muted">Quarter by quarter from the SEC's XBRL filings.</p>
+        <div class="card row">
+          <label>Ticker <input id="a-ticker" class="sym" placeholder="AAPL"></label>
+          <button class="primary" id="a-run">Read earnings</button>
+        </div>
+        <div id="a-out"></div>
+      </div>
+      <div>
+        <h2>Congress trades</h2>
+        <p class="muted">Periodic Transaction Reports from the House Clerk. Public filings, not inside information.</p>
+        <div class="card row">
+          <label>Member <input id="pl-member" value="pelosi"></label>
+          <button class="primary" id="pl-run">List filings</button>
+        </div>
+        <div id="pl-out"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Alerts -->
+  <section id="view-alerts" class="view hidden">
+    <h1>Alerts</h1>
+    <p class="lead">Rings when a price, your stop, your target or a time hits. An alert is information, not an order.</p>
+    <div class="grid2">
+      <div>
+        <div class="card">
+          <h3>Add an alert</h3>
+          <div class="row">
+            <button id="al-plan">From my trade plan</button>
+            <button id="al-bell">Opening bell</button>
+          </div>
+          <div class="row">
+            <label>Kind <select id="al-kind"><option value="above">Price above</option><option value="below">Price below</option><option value="pct">Move % from prev close</option><option value="at">Time (NY)</option></select></label>
+            <label class="al-sym">Ticker <input id="al-symbol" class="sym"></label>
+            <label>Value <input id="al-value" placeholder="e.g. 370 or 15:55"></label>
+            <button id="al-add">Add</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="row"><h3 class="grow">Your alerts</h3><button class="primary" id="al-check">Check now</button>
+            <label class="check"><input type="checkbox" id="al-auto"> every 60 s</label></div>
+          <div id="al-rings"></div>
+          <div id="al-list"></div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <div class="row"><h3 class="grow">Quotes</h3><input id="q-symbols" placeholder="add tickers" style="width:12em"><button id="q-run">Refresh</button></div>
+          <div id="q-out" class="muted">Delayed quotes for your plan, portfolio and any tickers you add.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Settings -->
+  <section id="view-settings" class="view hidden">
+    <h1>Settings</h1>
+    <p class="lead">Your budget and limits. The sizer and the risk check read these on every trade.</p>
+    <form id="cfg" class="card cfg"></form>
+    <p class="muted small" id="cfg-where"></p>
+  </section>
+
+  <footer class="fine">
+    Not financial advice. This is software that reads free public data and does arithmetic; it cannot see the future.
+    Most people who day trade lose money. Quotes are delayed and unofficial: check anything that matters with your broker.
+  </footer>
+</main>
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>
