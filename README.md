@@ -120,6 +120,26 @@ An example, the trade in the reel: Tesla, Monday October 19 2026, real data.
 9. **`/trader-alerts`** rings on the stop, the target and at 3:55 PM to
    flatten whatever is still open.
 
+## The app
+
+Prefer buttons to slash commands? The same tools run as a local web app:
+
+```bash
+git clone https://github.com/Jakeschincariol/day-trader-skill.git
+cd day-trader-skill
+python3 app/server.py            # opens http://127.0.0.1:8765
+python3 app/server.py --demo     # start on the TSLA demo day
+```
+
+Nothing to install. Six screens: Scanner, Trade planner (entry, stop and
+target, the Time Machine's odds with a fan chart, size, risk check, order
+ticket), News, Research (earnings and Congress trades), Alerts and Settings.
+It reads and writes the same `trader/` folder as the skills, so the two work
+together. Demo mode replays Monday October 19 2026 from the test fixtures with
+the clock pinned at 10:15 AM and keeps its own files. The app listens only on
+your computer and never places an order: its last step shows the ticket, and
+placing it stays with `/trader-broker` and your yes.
+
 ## The tools
 
 All standard-library Python. The data tools read public endpoints and are
@@ -210,6 +230,7 @@ trader-broker/      SKILL.md, ticket.py, claude_desktop_config.example.json
 trader-alerts/      SKILL.md, alerts.py, alerts.example.json
 trader-analyst/     SKILL.md, facts.py, metrics.example.json
 trader-pelosi/      SKILL.md, ptr.py
+app/                server.py, static/ (the local web app)
 tests/              unittest suite + offline fixtures
 ```
 
