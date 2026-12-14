@@ -17,16 +17,17 @@ And no trade goes through until you say yes. Nothing in this pack can place
 an order on its own. Paper trading is the default.
 
 > **Looking for the original Trader skill?** Copy an investor's 13F, the
-> stock screener, tax lots and rebalancing live in
+> stock screener, tax lots and rebalancing live in Jake Schincariol's
 > [github.com/Jakeschincariol/trader-skill](https://github.com/Jakeschincariol/trader-skill).
-> This repo is its day-trading sequel: the Trader skill v2.
+> This repo is Hayden's copy of its day-trading sequel, the Trader skill v2.
+> See [Credits and changes](#credits-and-changes).
 
 ## Install
 
 Paste this into Claude:
 
 ```
-https://github.com/Jakeschincariol/day-trader-skill
+https://github.com/haydensellsdream-beep/day-trader-skill
 
 install skill
 ```
@@ -34,7 +35,7 @@ install skill
 Or as a plugin, in Claude Code:
 
 ```
-/plugin marketplace add Jakeschincariol/day-trader-skill
+/plugin marketplace add haydensellsdream-beep/day-trader-skill
 /plugin install day-trader-skill@day-trader-skill
 ```
 
@@ -43,7 +44,7 @@ Claude Code namespaces plugin skills, so installed as a plugin they show up as
 plain `/trader-scanner`:
 
 ```bash
-git clone https://github.com/Jakeschincariol/day-trader-skill.git
+git clone https://github.com/haydensellsdream-beep/day-trader-skill.git
 cp -r day-trader-skill/trader-* ~/.claude/skills/
 ```
 
@@ -213,4 +214,21 @@ trader-pelosi/      SKILL.md, ptr.py
 tests/              unittest suite + offline fixtures
 ```
 
-MIT. Made by [Jake Schincariol](https://opusjake.ai).
+## Credits and changes
+
+Created by [Jake Schincariol](https://opusjake.ai) as the Trader skill v2,
+released under the MIT license. His copyright notice and the license are kept
+as-is in [LICENSE](LICENSE).
+
+Maintained here by [Hayden](https://github.com/haydensellsdream-beep). Changes
+from Jake's original:
+
+- Install steps, `plugin.json` and `marketplace.json` point at
+  `haydensellsdream-beep/day-trader-skill` and name Hayden as maintainer.
+- The User-Agent the tools send to Yahoo, Nasdaq Trader and the House Clerk
+  links to this repo.
+
+The skills, tools and tests are otherwise unchanged.
+
+MIT. Originally made by [Jake Schincariol](https://opusjake.ai), maintained by
+[Hayden](https://github.com/haydensellsdream-beep).
