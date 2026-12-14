@@ -218,6 +218,14 @@ class Cli(unittest.TestCase):
         code, _, err = self.plan()
         self.assertIn("level setup has no opening-range stop", err)
         self.assertEqual(self.plan("--stop", "pct:1")[0], 0)
+        self.write(os.path.join("trader", "entry.json"), dict(REEL_ENTRY, setup="vwap", level=358.76))
+        code, _, err = self.plan()
+        self.assertIn("vwap setup has no opening-range stop", err)
+        self.write(os.path.join("trader", "entry.json"), dict(REEL_ENTRY, setup="pullback", price=366.11))
+        code, text, _ = self.plan("--json")                         # a pullback keeps the or-mid default
+        self.assertEqual(code, 0)
+        p = json.loads(text)
+        self.assertEqual((p["setup"], p["entry"], p["stop"]), ("pullback", 366.11, 358.32))
 
         code, _, err = self.plan("--side", "sell")
         self.assertIn("v2 plans longs only", err)

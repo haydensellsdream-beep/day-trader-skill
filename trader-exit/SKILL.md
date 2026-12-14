@@ -36,7 +36,8 @@ python3 "${CLAUDE_SKILL_DIR}/exit.py" show                          # the curren
 
 Other flags: `--flat-by 15:55`, `--json`, `--now "2026-10-19 10:15"` (New
 York time), `--entry PRICE` with a waiting entry.json to plan ahead, `--setup
-level`, `--offline FILE` (a saved Yahoo chart JSON for an ATR stop).
+level|vwap|pullback` (a pullback entry keeps the or-mid default; level and
+vwap entries need a `--stop`), `--offline FILE` (a saved Yahoo chart JSON for an ATR stop).
 
 ## What it reads and writes
 

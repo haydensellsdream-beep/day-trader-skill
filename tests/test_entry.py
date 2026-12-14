@@ -250,6 +250,148 @@ class OneMinute(unittest.TestCase):
         self.assertIn("1m bars, not 5m", err)
 
 
+def retest(d=None):
+    """The reel with the 10:20 bar's low dipped to 362.00, under the 362.18 range high."""
+    d = copy.deepcopy(d if d is not None else doc())
+    d["chart"]["result"][0]["indicators"]["quote"][0]["low"][10] = 362.00
+    return d
+
+
+def bar(d, i, **kw):
+    """Set one bar's open, high, low, close or volume (o=, h=, l=, c=, v=)."""
+    q = d["chart"]["result"][0]["indicators"]["quote"][0]
+    for k, v in kw.items():
+        q[{"o": "open", "h": "high", "l": "low", "c": "close", "v": "volume"}[k]][i] = v
+    return d
+
+
+class VwapReclaim(unittest.TestCase):
+    def test_close_back_above_vwap_after_losing_it(self):
+        # 9:30 closes 359.18 over VWAP, 9:35 closes 358.27 under (358.52), 9:40 closes 360.39 over 358.76
+        r = at("2026-10-19 09:41", setup="vwap")
+        self.assertEqual((r["status"], r["phase"]), ("waiting", "open"))
+        self.assertIn("$0.25 under VWAP $358.52", r["reason"])
+        r = at("2026-10-19 09:46", setup="vwap")
+        self.assertEqual(r["status"], "triggered")
+        t = r["trigger"]
+        self.assertEqual((t["time"], t["bar_start"], t["bar_index"], t["price"]), ("9:45 AM", "09:40", 2, 360.39))
+        self.assertEqual((r["level"], t["pct_over"]), (358.76, 0.45))
+        self.assertIn("closed above VWAP $358.76", "\n".join(entry.describe(r)))
+
+    def test_vwap_keeps_moving_after_the_trigger(self):
+        r = at("2026-10-19 10:49", setup="vwap")
+        self.assertEqual(r["trigger"]["time"], "9:45 AM")       # one trigger a day: the first reclaim
+        self.assertEqual((r["level"], r["vwap"]), (358.76, 363.65))
+
+    def test_no_entries_before_and_volume(self):
+        cfg = {"no_entries_before": "10:00", "no_entries_after": "15:30"}
+        r = at("2026-10-19 10:49", setup="vwap", cfg=cfg)
+        self.assertEqual((r["trigger"]["time"], r["trigger"]["bar_index"], r["level"]), ("10:00 AM", 5, 359.66))
+        r = at("2026-10-19 10:49", setup="vwap", min_volume_x=1)
+        self.assertEqual((r["trigger"]["time"], r["trigger"]["bar_index"], r["trigger"]["volume_x"]),
+                         ("10:35 AM", 12, 7.98))
+
+    def test_never_under_vwap_never_triggers(self):
+        d = bar(doc(), 1, c=359.90, l=359.00)                      # the 9:35 bar now closes over VWAP
+        r = at("2026-10-19 10:49", d, setup="vwap")
+        self.assertEqual(r["status"], "waiting")
+        self.assertIn("a reclaim needs a close under it first", r["reason"])
+        r = at("2026-10-19 15:30", d, setup="vwap")
+        self.assertEqual(r["status"], "expired")
+        self.assertIn("no close back above VWAP by 15:30", r["reason"])
+
+    def test_no_volume_is_no_vwap(self):
+        d = doc()
+        q = d["chart"]["result"][0]["indicators"]["quote"][0]
+        q["volume"] = [0] * len(q["volume"])
+        r = at("2026-10-19 10:49", d, setup="vwap")
+        self.assertEqual(r["status"], "no-data")
+        self.assertIn("no volume", r["reason"])
+
+
+class Pullback(unittest.TestCase):
+    def test_break_retest_then_close_above_the_retest_high(self):
+        d = retest()
+        r = at("2026-10-19 10:12", d, setup="pullback")
+        self.assertIn("under the range high $362.18", r["reason"])
+        r = at("2026-10-19 10:16", d, setup="pullback")           # the breakout is not the entry
+        self.assertEqual(r["status"], "waiting")
+        self.assertIn("broke out on the 10:10 bar ($364.18); waiting for a pullback", r["reason"])
+        r = at("2026-10-19 10:26", d, setup="pullback")           # the 10:20 bar dipped to 362.00
+        self.assertEqual((r["status"], r["level"]), ("waiting", 365.88))
+        self.assertIn("$0.13 under the pullback high $365.88", r["reason"])
+        r = at("2026-10-19 10:44", d, setup="pullback")
+        self.assertEqual(r["status"], "waiting")
+        r = at("2026-10-19 10:45", d, setup="pullback")
+        self.assertEqual(r["status"], "triggered")
+        t = r["trigger"]
+        self.assertEqual((t["time"], t["bar_start"], t["bar_index"], t["price"], t["pct_over"]),
+                         ("10:45 AM", "10:40", 14, 366.11, 0.06))
+        self.assertEqual(r["pullback"], {
+            "range_high": 362.18, "range_low": 354.47, "breakout": {"bar_start": "10:10", "close": 364.18},
+            "retest": {"bar_start": "10:20", "low": 362.0, "high": 365.88}, "failed": None})
+        self.assertIn("closed above the pullback high $365.88", "\n".join(entry.describe(r)))
+
+    def test_the_reel_never_pulls_back(self):
+        r = at("2026-10-19 10:49", setup="pullback")
+        self.assertEqual((r["status"], r["level"]), ("waiting", 362.18))
+        self.assertIn("waiting for a pullback to the range high $362.18", r["reason"])
+        self.assertIsNone(r["pullback"]["retest"])
+
+    def test_a_close_under_the_range_low_fails_it(self):
+        d = bar(retest(), 11, c=354.00, l=353.50)
+        r = at("2026-10-19 10:49", d, setup="pullback")
+        self.assertEqual(r["status"], "expired")
+        self.assertIn("the breakout failed: the 10:25 bar closed at $354.00", r["reason"])
+        self.assertEqual(r["pullback"]["failed"], {"bar_start": "10:25", "close": 354.0})
+
+    def test_no_breakout_and_volume(self):
+        r = at("2026-10-19 15:30", no_breakout(), setup="pullback")
+        self.assertEqual(r["status"], "expired")
+        self.assertIn("no pullback entry off the range high $362.18 by 15:30", r["reason"])
+        r = at("2026-10-19 10:49", retest(), setup="pullback", min_volume_x=1)
+        self.assertEqual(r["status"], "waiting")
+        self.assertIn("0.36x the range's volume, under your 1.00x", r["reason"])
+        r = at("2026-10-19 09:44", retest(), setup="pullback")
+        self.assertEqual((r["status"], r["phase"]), ("waiting", "forming"))
+
+
+class NewSetupsCli(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.f = os.path.join(self.d, "TSLA.json")
+        with open(self.f, "w") as fh:
+            json.dump(retest(), fh)
+
+    def test_level_is_only_for_the_level_setup(self):
+        for s in ("vwap", "pullback"):
+            code, _, err = run(["check", "TSLA", "--setup", s, "--level", "360", "--offline", self.f])
+            self.assertEqual(code, 1)
+            self.assertIn("--level is for --setup level", err)
+
+    def test_watch_replays_a_pullback_and_writes_it(self):
+        out = os.path.join(self.d, "entry.json")
+        code, text, _ = run(["watch", "TSLA", "--setup", "pullback", "--offline", self.f,
+                             "--now", "2026-10-19 09:25", "--out", out])
+        self.assertEqual(code, 0)
+        self.assertIn("10:10 bar  closed $364.18  BROKE OUT above the range high $362.18", text)
+        self.assertIn("10:20 bar  closed $365.75  pulled back to the range high $362.18 (low $362.00)", text)
+        self.assertIn("10:40 bar  closed $366.11  TRIGGERED: closed above $365.88", text)
+        with open(out) as fh:
+            e = json.load(fh)
+        self.assertEqual((e["setup"], e["status"], e["time"], e["price"], e["level"]),
+                         ("pullback", "triggered", "10:45 AM", 366.11, 365.88))
+
+    def test_watch_vwap_lines(self):
+        code, text, _ = run(["watch", "TSLA", "--setup", "vwap", "--offline", self.f,
+                             "--now", "2026-10-19 09:25", "--out", os.path.join(self.d, "e.json")])
+        self.assertEqual(code, 0)
+        self.assertIn("9:30 bar  closed $359.18  above VWAP $358.61; a reclaim needs a close under it first", text)
+        self.assertIn("9:35 bar  closed $358.27  $0.25 under VWAP $358.52", text)
+        self.assertIn("9:40 bar  closed $360.39  TRIGGERED: closed above $358.76", text)
+
+
 class Calendar(unittest.TestCase):
     def test_dst_both_sides(self):
         for day, edt in ((datetime.date(2026, 12, 7), False), (datetime.date(2026, 11, 2), False),
