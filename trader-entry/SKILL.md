@@ -5,14 +5,17 @@ description: >-
   Reads free Yahoo 1-minute or 5-minute bars, builds the opening range (the
   first 15 minutes by default) and calls the entry on the first completed bar
   that CLOSES above the range high, or above a level you give it (like a
-  20-day high from the scanner), with an optional volume check. Says waiting
+  20-day high from the scanner), on a close back above VWAP after losing it
+  (VWAP reclaim), or on a range break, a pullback to the range high and a
+  close above the pullback bar's high (pullback), with an optional volume check. Says waiting
   and how far, triggered with the time and the price, expired, or not open
   yet, and writes trader/entry.json for /trader-exit. Long side only. It never
   places an order. Use when the user says "tell me when to get in", "watch
   TSLA", "has it broken out", "did it break the opening range", "entry
-  signal", "time my entry", "check my watchlist", or after /trader-scanner
+  signal", "time my entry", "check my watchlist", "VWAP reclaim", "buy the
+  pullback", "break and retest", or after /trader-scanner
   and /trader-news, before /trader-exit.
-argument-hint: "[TICKER] [--setup orb|level] [--interval 5m|1m]"
+argument-hint: "[TICKER] [--setup orb|level|vwap|pullback] [--interval 5m|1m]"
 ---
 
 # trader-entry
@@ -30,6 +33,8 @@ people money, and a clean signal does not change that.
 python3 "${CLAUDE_SKILL_DIR}/entry.py" check TSLA                  # 15-minute opening range, 5-minute bars
 python3 "${CLAUDE_SKILL_DIR}/entry.py" check TSLA --write          # also save trader/entry.json
 python3 "${CLAUDE_SKILL_DIR}/entry.py" check TSLA --setup level --level 371.20
+python3 "${CLAUDE_SKILL_DIR}/entry.py" check TSLA --setup vwap     # close back above VWAP after losing it
+python3 "${CLAUDE_SKILL_DIR}/entry.py" check TSLA --setup pullback # break, retest the range high, then go
 python3 "${CLAUDE_SKILL_DIR}/entry.py" check TSLA --interval 1m --min-volume-x 1.5
 python3 "${CLAUDE_SKILL_DIR}/entry.py" watch TSLA --until 15:30    # one line per closed bar, stops on the trigger
 python3 "${CLAUDE_SKILL_DIR}/entry.py" watchlist                   # every hit in trader/watchlist.json
@@ -56,15 +61,29 @@ day bar by bar without waiting.
   9:30, 9:35 and 9:40 five-minute bars, or fifteen 1-minute bars. The level
   to beat is the range high.
 - **Level.** A price you give, like a 20-day high from `/trader-scanner`.
-- **The trigger** is the first completed bar after the range that CLOSES
-  above the level. A wick above is not a trigger. A close exactly at the
+- **VWAP reclaim (vwap).** VWAP is the session's volume-weighted average
+  price: typical price ((high + low + close) / 3) times volume, summed from
+  the 9:30 bar through each closed bar, over the volume. Once a bar has
+  CLOSED under VWAP, the trigger is the first later bar that closes above
+  VWAP as of its own close. A stock that never closed under VWAP never
+  triggers: there is nothing to reclaim. The level reported is VWAP at the
+  trigger bar's close; after that VWAP keeps moving (`vwap` in `--json`).
+- **Pullback (pullback).** Break and retest of the opening range. First a
+  bar closes above the range high: the breakout, not an entry. Then a later
+  bar's low comes back to the range high or under it: the retest. The
+  trigger is the first bar after that which closes above the retest bar's
+  high. Another bar that touches the range high again resets that high. A
+  close under the range low before the trigger fails the setup (expired).
+  `--json` shows the breakout, the retest and any failure under `pullback`.
+- **The trigger** is the first completed bar (after the range, for orb and
+  pullback) that CLOSES above the level. A wick above is not a trigger. A close exactly at the
   level is not above it.
 - **The time** is that bar's close time (the 10:10 bar closes at 10:15 AM).
   The price is its close, to the cent.
 - **Only closed bars count.** A bar is closed when the clock passes its start
   plus 5 (or 1) minutes and Yahoo has caught up to that moment (it waits a
   minute at most). Yahoo's live tick, like 10:49:45, is never a bar.
-- **Volume, if you want it.** `--min-volume-x 1.5` also needs the trigger
+- **Volume, if you want it.** `--min-volume-x 1.5` (any setup) also needs the trigger
   bar's volume at 1.5 times the range bars' average. The 9:30 bar holds the
   opening auction, so 1.0 is already strict.
 - **Time limits.** No entries before 9:45 or after 15:30 (config). On a 1:00
@@ -114,6 +133,12 @@ Next: set the stop and target BEFORE you buy: /trader-exit (exit.py plan --from 
 With `--min-volume-x 1` the 10:10 bar is too thin (0.60x the range's volume)
 and the trigger moves to 10:35 AM at 365.75 (the 10:30 bar, 7.98x).
 
+The same day as a VWAP reclaim: the 9:35 bar closed at 358.27, under VWAP
+358.52, and the 9:40 bar closed at 360.39, over VWAP 358.76, so
+`--setup vwap` triggers at 9:45 AM at $360.39. As a pullback it never
+triggers: after the 10:10 breakout no bar came back down to 362.18, so it
+says it is still waiting for a pullback to the range high.
+
 ## Rules
 
 - Bar by bar, on free Yahoo 1-minute or 5-minute bars. They are unofficial
@@ -123,6 +148,9 @@ and the trigger moves to 10:35 AM at 365.75 (the 10:30 bar, 7.98x).
 - Long side only. v2 plans longs only. If the user wants a short, say that.
 - One trigger per setup per day: the first close above. Later closes do not
   reset it.
+- Exit: a pullback entry keeps `/trader-exit`'s opening-range midpoint stop.
+  A vwap or level entry has no range stop by default: give the Exit Planner
+  a `--stop`.
 - Never call an entry early because a bar looks like it will close above.
 
 ## What it never does

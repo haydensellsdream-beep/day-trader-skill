@@ -11,7 +11,7 @@ It never places an order.
     python3 exit.py show                                    # the current trader/plan.json
 
 Stops (a long's stop rounds DOWN to the cent, away from the entry):
-  or-mid     the opening-range midpoint (the default for an orb entry)
+  or-mid     the opening-range midpoint (the default for an orb or pullback entry)
   or-low     the opening-range low
   price:X    your price
   pct:X      X percent under the entry
@@ -567,7 +567,7 @@ def build_plan(a, now_utc):
     cfg = read_config(a.config)
     stop_text = a.stop
     if not stop_text:
-        if info["setup"] != "orb":
+        if info["setup"] not in ("orb", "pullback"):
             raise PlanError("a %s setup has no opening-range stop to default to: give --stop price:X, pct:X or atr:K"
                             % info["setup"])
         stop_text = "or-mid"
@@ -626,7 +626,8 @@ def build_plan(a, now_utc):
 
 def describe(plan):
     day = datetime.date.fromisoformat(plan["date"])
-    setup = {"orb": "opening-range breakout", "level": "close above a level"}.get(plan["setup"], plan["setup"])
+    setup = {"orb": "opening-range breakout", "level": "close above a level", "vwap": "VWAP reclaim",
+             "pullback": "opening-range pullback"}.get(plan["setup"], plan["setup"])
     e = D(plan["entry"])
     risk = D(plan["risk_per_share"])
     pct = (risk / e * 100).quantize(CENT, rounding=ROUND_HALF_UP)
@@ -701,7 +702,7 @@ def main(argv=None):
     p.add_argument("--or-high", type=float)
     p.add_argument("--or-low", type=float)
     p.add_argument("--or-minutes", type=int, default=15)
-    p.add_argument("--setup", choices=["orb", "level"])
+    p.add_argument("--setup", choices=["orb", "level", "vwap", "pullback"])
     p.add_argument("--date", help="session date YYYY-MM-DD (default: the entry's, or today)")
     p.add_argument("--time", help="entry time, e.g. 10:15 AM")
     p.add_argument("--entry-bar", type=int)

@@ -5,6 +5,8 @@ moment to get in. Standard library only. Long side only. It never places an orde
     python3 entry.py check TSLA                          # opening-range breakout, 5-minute bars
     python3 entry.py check TSLA --now "2026-10-19 10:15" --offline TSLA.json
     python3 entry.py check TSLA --setup level --level 371.20    # first close above a price
+    python3 entry.py check TSLA --setup vwap                # close back above VWAP after losing it
+    python3 entry.py check TSLA --setup pullback            # range break, retest, then go
     python3 entry.py check TSLA --interval 1m --min-volume-x 1.5 --write
     python3 entry.py watch TSLA --every 30 --until 15:30  # one line per closed bar
     python3 entry.py watchlist                            # every hit in trader/watchlist.json
@@ -16,6 +18,17 @@ Setups (v2 plans longs only):
          above the range high. A wick above the high is not a trigger.
   level  the first completed bar that closes above --level (for example a
          20-day high from trader-scanner).
+  vwap   VWAP reclaim. VWAP is the session's running sum of typical price
+         ((high + low + close) / 3) times volume over the volume, from the
+         9:30 bar through each closed bar. Once a bar has CLOSED under VWAP,
+         the first later bar that closes above VWAP (as of its own close)
+         triggers. A stock that never closed under VWAP never triggers.
+  pullback  opening-range pullback (break and retest). First a bar closes
+         above the range high (the breakout; not an entry). Then a later bar's
+         LOW comes back to the range high or under it (the retest). The entry
+         is the first bar after that which closes above the retest bar's high;
+         another bar that touches it again resets that high. A close under the range low
+         before the entry fails the setup (expired).
   --min-volume-x X  the trigger bar also needs at least X times the average
          volume of the opening-range bars (the 9:30 bar carries the opening
          auction, so 1.0 is already a high bar).
@@ -68,6 +81,8 @@ GRACE = 2        # seconds after a bar closes before watch asks for it
 SETTLE = 60      # seconds a closed bar may wait for Yahoo's data to catch up
 HOSTS = ("query2", "query1")
 INTERVALS = {"1m": 60, "5m": 300}
+SETUPS = ("orb", "level", "vwap", "pullback")
+LEVEL_NAME = {"orb": "the range high", "level": "the level", "vwap": "VWAP", "pullback": "the pullback high"}
 DEFAULTS = {"no_entries_before": "09:45", "no_entries_after": "15:30"}
 EPOCH = datetime.datetime(1970, 1, 1)
 
@@ -414,8 +429,8 @@ def evaluate(chart, now_utc, setup="orb", or_minutes=15, interval="5m", level=No
     step = INTERVALS[interval]
     if or_minutes <= 0 or (or_minutes * 60) % step:
         raise EntryError("--or-minutes must be a whole number of %s bars" % interval)
-    if setup not in ("orb", "level"):
-        raise EntryError("--setup is orb or level")
+    if setup not in SETUPS:
+        raise EntryError("--setup is one of %s" % ", ".join(SETUPS))
     if setup == "level" and level is None:
         raise EntryError("--setup level needs --level PRICE (for example a 20-day high)")
     n_or = or_minutes * 60 // step
@@ -476,7 +491,7 @@ def evaluate(chart, now_utc, setup="orb", or_minutes=15, interval="5m", level=No
 
     if local < open_dt:
         res.update(phase="pre-open", reason="the NYSE opens at 9:30%s" % (
-            " and the %d-minute range is set at %s" % (or_minutes, short(or_end)) if setup == "orb" else ""))
+            " and the %d-minute range is set at %s" % (or_minutes, short(or_end)) if setup in ("orb", "pullback") else ""))
         return res
 
     or_bars = [b for b in bars if b["slot"] < n_or]
@@ -485,7 +500,8 @@ def evaluate(chart, now_utc, setup="orb", or_minutes=15, interval="5m", level=No
         res["opening_range"] = {"high": r2(max(b["h"] for b in or_bars)), "low": r2(min(b["l"] for b in or_bars)),
                                 "minutes": or_minutes, "bars": len(or_bars), "of": n_or,
                                 "complete": local >= or_end, "avg_volume": int(round(avg_vol))}
-    if setup == "orb":
+    ranged = setup in ("orb", "pullback")
+    if ranged:
         if local < or_end:
             res.update(phase="forming", reason="%d of %d range bars closed; the range is set at %s" % (
                 len(or_bars), n_or, short(or_end)))
@@ -493,32 +509,85 @@ def evaluate(chart, now_utc, setup="orb", or_minutes=15, interval="5m", level=No
         if not or_bars:
             res.update(status="no-data", phase="open", reason="Yahoo sent no bars for the opening range")
             return res
-        lvl = max(b["h"] for b in or_bars)
-    else:
-        lvl = float(level)
-    res["level"] = r2(lvl)
+    rng_hi = max(b["h"] for b in or_bars) if or_bars else None
+    rng_lo = min(b["l"] for b in or_bars) if or_bars else None
+    lvl = float(level) if setup == "level" else rng_hi       # vwap and pullback move it bar by bar
 
-    first_slot = n_or if setup == "orb" else 0
+    # One pass over the closed bars. Each bar gets b["lvl"], the price it had to close above
+    # (None while the setup is not armed), and the setup's state moves on AFTER the bar is judged.
+    first_slot = n_or if ranged else 0
     trig, thin = None, []
+    vw_num = vw_den = 0.0
+    lost = False                       # vwap: a bar has closed under VWAP earlier in the session
+    brk = retest = failed = None       # pullback: the breakout bar, the latest retest bar, a failure
+    pivot = None                       # pullback: the retest bar's high, the price to close above
+    if setup == "vwap":
+        for b in bars:                 # VWAP as of each bar's close, every bar, even past a trigger
+            vw_num += (b["h"] + b["l"] + b["c"]) / 3.0 * b["v"]
+            vw_den += b["v"]
+            b["vwap"] = (vw_num / vw_den) if vw_den else None
     for b in bars:
-        if b["slot"] < first_slot or b["end"] < before or b["end"] > cutoff:
-            continue
-        if b["c"] > lvl:
+        armed = True
+        if setup == "vwap":
+            b["lvl"] = b["vwap"]
+            armed = lost
+        elif setup == "pullback":
+            if b["slot"] < n_or:
+                continue
+            if brk is None:
+                b["lvl"] = rng_hi
+                if b["c"] > rng_hi:
+                    brk = b
+                    b["note"] = "BROKE OUT above the range high $%.2f; now waiting for a pullback to it" % rng_hi
+                continue
+            if b["c"] < rng_lo:
+                failed = b
+                b["note"] = "closed under the range low $%.2f: the breakout failed" % rng_lo
+                break
+            b["lvl"] = pivot
+        else:
+            if b["slot"] < first_slot:
+                continue
+            b["lvl"] = lvl
+        thr = b.get("lvl")
+        if armed and thr is not None and b["c"] > thr and before <= b["end"] <= cutoff:
             vx = (b["v"] / avg_vol) if avg_vol else None
             if min_volume_x and (vx is None or vx < min_volume_x):
                 thin.append(b)
-                continue
-            trig = b
-            break
+            else:
+                trig = b
+                break
+        if setup == "vwap" and thr is not None and b["c"] < thr:
+            lost = True
+        if setup == "pullback" and b["l"] <= rng_hi:
+            retest, pivot = b, b["h"]
+            b["note"] = "pulled back to the range high $%.2f (low $%.2f); the entry is a close above this bar's high $%.2f" % (
+                rng_hi, b["l"], b["h"])
+        elif setup == "pullback" and brk is not None and pivot is None:
+            b["note"] = "no pullback yet: low $%.2f, $%.2f over the range high $%.2f" % (b["l"], b["l"] - rng_hi, rng_hi)
     last = bars[-1] if bars else None
-    if last:
+    if setup == "vwap":
+        lvl = trig["lvl"] if trig else (last["vwap"] if last else None)
+        res["vwap"] = r2(last["vwap"]) if last else None
+    elif setup == "pullback":
+        lvl = trig["lvl"] if trig else (pivot if pivot is not None else rng_hi)
+        res["pullback"] = {
+            "range_high": r2(rng_hi), "range_low": r2(rng_lo),
+            "breakout": {"bar_start": hm(brk["et"]), "close": r2(brk["c"])} if brk else None,
+            "retest": {"bar_start": hm(retest["et"]), "low": r2(retest["l"]), "high": r2(retest["h"])} if retest else None,
+            "failed": {"bar_start": hm(failed["et"]), "close": r2(failed["c"])} if failed else None}
+    res["level"] = r2(lvl)
+    if last and lvl:
         res["last"] = {"bar_start": hm(last["et"]), "close": r2(last["c"]),
                        "vs_level_pct": r2(100.0 * (last["c"] / lvl - 1))}
+    elif last:
+        res["last"] = {"bar_start": hm(last["et"]), "close": r2(last["c"]), "vs_level_pct": None}
 
     if trig:
+        lvl = trig["lvl"]
         vx = (trig["v"] / avg_vol) if avg_vol else None
         res.update(status="triggered", phase="open" if local < close_dt else "after-close",
-                   reason="the %s bar closed above %s" % (short(trig["et"]), "the range high" if setup == "orb" else "the level"))
+                   reason="the %s bar closed above %s" % (short(trig["et"]), LEVEL_NAME[setup]))
         res["trigger"] = {"time": ampm(trig["end"]), "close_time": hm(trig["end"]), "bar_start": hm(trig["et"]),
                           "bar_index": trig["slot"], "price": r2(trig["c"]), "close": trig["c"],
                           "volume": trig["v"], "volume_x": r2(vx), "pct_over": r2(100.0 * (trig["c"] / lvl - 1))}
@@ -530,27 +599,48 @@ def evaluate(chart, now_utc, setup="orb", or_minutes=15, interval="5m", level=No
     if not bars:
         res.update(status="no-data", phase="open", reason="Yahoo sent no bars for %s yet" % day.isoformat())
         return res
-    what = "close above the range high $%.2f" % lvl if setup == "orb" else "close above $%.2f" % lvl
+    if setup == "vwap" and lvl is None:
+        res.update(status="no-data", phase="open", reason="Yahoo sent no volume for %s, so there is no VWAP" % day.isoformat())
+        return res
+    after = "after-close" if local >= close_dt else "after-cutoff"
+    if failed:
+        res.update(status="expired", phase=after if local >= cutoff else "open",
+                   reason="the breakout failed: the %s bar closed at $%.2f, under the range low $%.2f" % (
+                       short(failed["et"]), failed["c"], rng_lo))
+        return res
+    what = {"orb": "close above the range high $%.2f" % (lvl or 0),
+            "level": "close above $%.2f" % (lvl or 0),
+            "vwap": "close back above VWAP",
+            "pullback": "pullback entry off the range high $%.2f" % (rng_hi or 0)}[setup]
     if local >= cutoff and not (pending and pending["end"] <= cutoff):
-        res.update(status="expired", phase="after-close" if local >= close_dt else "after-cutoff",
+        res.update(status="expired", phase=after,
                    reason="no %s by %s, the last time for a new entry%s" % (
                        what, short(cutoff), " (1:00 p.m. early close today)" if early else ""))
         return res
     res["phase"] = "open"
-    if last["c"] > lvl and last in thin:
+    over = last.get("lvl") is not None and last["c"] > last["lvl"]
+    if over and last in thin:
         res["reason"] = "the %s bar closed above at $%.2f but on %.2fx the range's volume, under your %.2fx" % (
             short(last["et"]), last["c"], last["v"] / avg_vol if avg_vol else 0, min_volume_x)
-    elif last["c"] > lvl and last["end"] < before:
+    elif over and last["end"] < before and (setup != "vwap" or lost):
         res["reason"] = "the %s bar closed above at $%.2f, but no entries before %s (config)" % (
             short(last["et"]), last["c"], short(before))
+    elif setup == "vwap" and not lost:
+        res["reason"] = ("every close so far is above VWAP $%.2f (last $%.2f, %s bar): a reclaim needs a close "
+                         "under it first" % (lvl, last["c"], short(last["et"])))
+    elif setup == "pullback" and brk and pivot is None:
+        res["reason"] = ("broke out on the %s bar ($%.2f); waiting for a pullback to the range high $%.2f "
+                         "(last close $%.2f, %s bar)" % (short(brk["et"]), brk["c"], rng_hi, last["c"], short(last["et"])))
     else:
         gap = lvl - last["c"]
-        res["reason"] = "last close $%.2f (%s bar), $%.2f %s %s (%+.2f%%)" % (
-            last["c"], short(last["et"]), abs(gap), "under" if gap >= 0 else "over",
-            "the range high $%.2f" % lvl if setup == "orb" else "the level $%.2f" % lvl,
+        name = {"orb": "the range high", "level": "the level", "vwap": "VWAP",
+                "pullback": "the pullback high" if pivot is not None else "the range high"}[setup]
+        res["reason"] = "last close $%.2f (%s bar), $%.2f %s %s $%.2f (%+.2f%%)" % (
+            last["c"], short(last["et"]), abs(gap), "under" if gap >= 0 else "over", name, lvl,
             100.0 * (last["c"] / lvl - 1))
+        if setup == "pullback" and retest:
+            res["reason"] += "; pulled back on the %s bar" % short(retest["et"])
     return res
-
 
 def public(res):
     """The result without the internal bar list, ready for JSON."""
@@ -588,6 +678,10 @@ SHORT = {"pre-open": "not open", "forming": "forming", "closed": "closed"}
 def setup_name(res):
     if res["setup"] == "orb":
         return "opening-range breakout (%d-minute range)" % res["or_minutes"]
+    if res["setup"] == "pullback":
+        return "opening-range pullback (%d-minute range)" % res["or_minutes"]
+    if res["setup"] == "vwap":
+        return "VWAP reclaim"
     return "close above $%.2f" % res["level"] if res["level"] is not None else "close above a level"
 
 
@@ -612,7 +706,7 @@ def describe(res):
     if t:
         out.append("TRIGGERED %s at $%.2f: the %s bar (bar %d) closed above %s $%.2f (%+.2f%%%s)." % (
             t["time"], t["price"], short(datetime.datetime.strptime(t["bar_start"], "%H:%M")), t["bar_index"],
-            "the range high" if res["setup"] == "orb" else "the level", res["level"], t["pct_over"],
+            LEVEL_NAME[res["setup"]], res["level"], t["pct_over"],
             (", %.2fx the range's volume" % t["volume_x"]) if res.get("min_volume_x") and t.get("volume_x") else ""))
         step = INTERVALS[res["interval"]] // 60
         if res.get("minutes_since", 0) > step and res.get("last"):
@@ -652,9 +746,11 @@ def bar_line(b, res):
     start = short(b["et"])
     orr = res.get("opening_range") or {}
     lvl = res.get("level")
+    if res["setup"] in ("vwap", "pullback"):
+        lvl = b.get("lvl")                 # VWAP and the pullback high move bar by bar
     t = res.get("trigger")
     n_or = orr.get("of") or 0
-    if res["setup"] == "orb" and b["slot"] < n_or:
+    if res["setup"] in ("orb", "pullback") and b["slot"] < n_or:
         seen = [x for x in res["_bars"] if x["slot"] <= b["slot"]]
         note = "range so far $%.2f to $%.2f" % (min(x["l"] for x in seen), max(x["h"] for x in seen))
         if b["slot"] == n_or - 1:
@@ -662,18 +758,23 @@ def bar_line(b, res):
     elif t and t["bar_index"] == b["slot"]:
         note = "TRIGGERED: closed above $%.2f (%+.2f%%). Get in now if you take it: %s, $%.2f" % (
             lvl, t["pct_over"], t["time"], t["price"])
+    elif b.get("note"):
+        note = b["note"]
     elif lvl is None:
         note = ""
+    elif res["setup"] == "vwap" and b["c"] > lvl and not t and not any(
+            x["c"] < x["lvl"] for x in res["_bars"] if x["slot"] < b["slot"] and x.get("lvl") is not None):
+        note = "above VWAP $%.2f; a reclaim needs a close under it first" % lvl
     elif b["c"] > lvl:
-        note = "above $%.2f" % lvl
-        if res["setup"] == "level" or b["slot"] >= n_or:
+        note = "above %s$%.2f" % ("VWAP " if res["setup"] == "vwap" else "", lvl)
+        if res["setup"] in ("level", "vwap") or b["slot"] >= n_or:
             avg = orr.get("avg_volume")
             if res.get("min_volume_x") and avg:
                 note += ", but volume %.2fx is under %.2fx" % (b["v"] / float(avg), res["min_volume_x"])
             elif b["end"] < datetime.datetime.combine(b["et"].date(), parse_hhmm(res["no_entries_before"], "x")):
                 note += ", but no entries before %s" % res["no_entries_before"]
     else:
-        note = "$%.2f under $%.2f" % (lvl - b["c"], lvl)
+        note = "$%.2f under %s$%.2f" % (lvl - b["c"], "VWAP " if res["setup"] == "vwap" else "", lvl)
     return "%5s bar  closed $%.2f  %s" % (start, b["c"], note)
 
 
@@ -784,8 +885,8 @@ def watch_loop(provider, clock, sleep, emit, opts, every=30, until=None, max_err
 def _opts(a, cfg):
     if a.side in ("sell", "short"):
         raise EntryError("v2 plans longs only: no short entries. Watch for a buy (--side buy) instead.")
-    if a.setup == "orb" and a.level is not None:
-        raise EntryError("--level is for --setup level (an orb's level is its range high)")
+    if a.setup != "level" and a.level is not None:
+        raise EntryError("--level is for --setup level (%s sets its own level: %s)" % (a.setup, LEVEL_NAME[a.setup]))
     if a.min_volume_x is not None and a.min_volume_x <= 0:
         raise EntryError("--min-volume-x must be above 0")
     if a.level is not None and a.level <= 0:
@@ -916,7 +1017,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd")
 
     def common(p):
-        p.add_argument("--setup", choices=["orb", "level"], default="orb")
+        p.add_argument("--setup", choices=list(SETUPS), default="orb")
         p.add_argument("--or-minutes", type=int, default=15, help="opening range length (default 15)")
         p.add_argument("--interval", choices=["5m", "1m"], default="5m")
         p.add_argument("--level", type=float, help="the price to close above (--setup level)")
