@@ -878,4 +878,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # Windows pipes (Claude Code, PowerShell) default to a legacy code page:
+    # a headline with a character it lacks would crash the run. Write UTF-8.
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure") and not _stream.isatty():
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())
